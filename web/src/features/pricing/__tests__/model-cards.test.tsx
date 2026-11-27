@@ -120,6 +120,46 @@ describe('model cards', () => {
     expect(screen.getByText('$0.01')).toBeVisible()
     expect(screen.queryByText('/ 1M')).not.toBeInTheDocument()
   })
+  it('shows all resolution prices per image instead of the billing expression', () => {
+    const model = pricingModel({
+      billing_mode: 'tiered_expr',
+      billing_expr:
+        '(param("resolution") == "4K" ? tier("4K", fixed(0.03)) : param("resolution") == "2K" ? tier("2K", fixed(0.02)) : tier("1K", fixed(0.01))) * image_count',
+    })
+    const { rerender } = render(
+      <ModelCard model={model} onClick={vi.fn()} tokenUnit='K' />
+    )
+    for (const [resolution, price] of [
+      ['1K', '$0.01'],
+      ['2K', '$0.02'],
+      ['4K', '$0.03'],
+    ]) {
+      expect(screen.getByText(resolution).parentElement).toHaveTextContent(
+        `${resolution}${price} / image`
+      )
+    }
+    expect(
+      screen.queryByText('Special billing expression')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(model.billing_expr ?? '')).not.toBeInTheDocument()
+    rerender(
+      <ModelCard
+        model={model}
+        onClick={vi.fn()}
+        tokenUnit='M'
+        selectedGroup='premium'
+      />
+    )
+    expect(screen.getByText('1K').parentElement).toHaveTextContent(
+      '$0.03 / image'
+    )
+    expect(screen.getByText('2K').parentElement).toHaveTextContent(
+      '$0.06 / image'
+    )
+    expect(screen.getByText('4K').parentElement).toHaveTextContent(
+      '$0.09 / image'
+    )
+  })
   it('updates the current time tier at a minute boundary and after returning to the page', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-09-07T08:59:59+08:00'))

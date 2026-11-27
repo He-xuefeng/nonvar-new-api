@@ -62,6 +62,19 @@ func ResolveImageBillingRequestInput(c *gin.Context, info *relaycommon.RelayInfo
 		return input, err
 	}
 	body := map[string]any{"model": request.Model, "n": count, "size": request.Size, "quality": request.Quality}
+	spec, err := relaycommon.ResolveImageSpecification(c, request, info)
+	if err != nil {
+		return input, err
+	}
+	if spec.Mode != "" {
+		body["size"] = spec.Size
+		if spec.Resolution != "" {
+			body["resolution"] = spec.Resolution
+		}
+		if spec.AspectRatio != "" {
+			body["aspect_ratio"] = spec.AspectRatio
+		}
+	}
 	if request.BillingParameters != nil {
 		body["parameters"] = request.BillingParameters
 	}

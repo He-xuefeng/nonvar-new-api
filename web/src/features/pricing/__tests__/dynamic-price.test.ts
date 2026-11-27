@@ -116,6 +116,56 @@ test.each([
 )
 
 describe('expression price summaries', () => {
+  test.each([
+    '(param("resolution") == "4K" ? tier("4K", fixed(0.03)) : param("resolution") == "2K" ? tier("2K", fixed(0.02)) : tier("1K", fixed(0.01))) * image_count',
+    'v1:image_count * ("4K" == param("resolution") ? tier("4K", fixed(0.03)) : "2K" == param("resolution") ? tier("2K", fixed(0.02)) : tier("1K", fixed(0.01)))',
+  ])(
+    'retains every resolution price and the image unit for %s',
+    (expression) => {
+      const summary = getDynamicPricingSummary(
+        pricingModel({ billing_mode: 'tiered_expr', billing_expr: expression }),
+        { tokenUnit: 'K', groupRatioMultiplier: 2 }
+      )
+      expect(summary?.isSpecialExpression).toBe(false)
+      expect(
+        summary?.primaryEntries.map((entry) => [
+          entry.shortLabel,
+          entry.value,
+          entry.unit,
+          entry.formatted,
+        ])
+      ).toEqual([
+        ['4K', 0.03, 'image', '$0.06'],
+        ['2K', 0.02, 'image', '$0.04'],
+        ['1K', 0.01, 'image', '$0.02'],
+      ])
+      expect(
+        new Set(summary?.primaryEntries.map((entry) => entry.key)).size
+      ).toBe(3)
+      expect(summary?.tiers.map((tier) => tier.label)).toEqual([
+        '4K',
+        '2K',
+        '1K',
+      ])
+      expect(summary?.tiers.at(-1)?.conditionText).toContain('!')
+    }
+  )
+  test.each([
+    '(param("quality") == "hd" ? tier("hd", fixed(0.03)) : tier("base", fixed(0.01))) * image_count',
+    '(param("resolution") == "4K" ? tier("4K", p * 2) : tier("1K", fixed(0.01))) * image_count',
+    '(param("resolution") == "4K" ? tier("4K", fixed(0.03)) : tier("1K", fixed(0.01))) * image_count * 2',
+    '(param("resolution") == "4K" ? tier("4K", fixed(0.03)) : param("resolution") == "4K" ? tier("duplicate", fixed(0.02)) : tier("1K", fixed(0.01))) * image_count',
+  ])(
+    'keeps unsupported or ambiguous image pricing unstructured: %s',
+    (expression) => {
+      const summary = getDynamicPricingSummary(
+        pricingModel({ billing_mode: 'tiered_expr', billing_expr: expression }),
+        { tokenUnit: 'M' }
+      )
+      expect(summary?.isSpecialExpression).toBe(true)
+      expect(summary?.entries).toEqual([])
+    }
+  )
   test('keeps request prices unchanged by token units and separates mixed billing units', () => {
     const model = pricingModel({
       billing_mode: 'tiered_expr',

@@ -30,6 +30,11 @@ type outboundImageCounter interface {
 }
 
 func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
+	// A form adaptor replaces this header with its outbound boundary. A retry
+	// using the original body, especially passthrough, needs the inbound one.
+	if contentType := info.RequestHeaders["Content-Type"]; strings.HasPrefix(contentType, "multipart/form-data") {
+		c.Request.Header.Set("Content-Type", contentType)
+	}
 	info.InitChannelMeta(c)
 	info.BillingImageCount = nil
 	info.ImageRequestCount = 0
@@ -37,6 +42,21 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	imageReq, ok := info.Request.(*dto.ImageRequest)
 	if !ok {
 		return types.NewErrorWithStatusCode(fmt.Errorf("invalid request type, expected dto.ImageRequest, got %T", info.Request), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	spec, err := relaycommon.ResolveImageSpecification(c, imageReq, info)
+	if err != nil {
+		return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	if info.TieredBillingSnapshot != nil && info.TieredBillingSnapshot.EstimatedImageCount != nil && info.BillingRequestInput != nil && len(info.BillingRequestInput.Body) > 0 {
+		var frozen struct {
+			Resolution string `json:"resolution"`
+		}
+		if err := common.Unmarshal(info.BillingRequestInput.Body, &frozen); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
+		if strings.ToUpper(frozen.Resolution) != spec.Resolution {
+			return types.NewErrorWithStatusCode(fmt.Errorf("selected channel conflicts with the frozen image resolution"), types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
 	}
 
 	request, err := common.DeepCopy(imageReq)
@@ -156,6 +176,9 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 		}
 	}
 	if jsonData != nil {
+		if err := relaycommon.ValidateImageSpecificationJSON(spec, jsonData); err != nil {
+			return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+		}
 		// This is a different trust boundary from ingress: channel overrides
 		// and request plugins can change the quantity actually submitted, in
 		// n or in the member the adaptor sends it in.
@@ -246,8 +269,12 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	var logContent []*common.Message
 
-	if len(request.Size) > 0 {
-		logContent = append(logContent, common.NewMessage("Size {{size}}", map[string]any{"size": request.Size}))
+	logSize := request.Size
+	if spec.Mode == "pixels" {
+		logSize = spec.Size
+	}
+	if len(logSize) > 0 {
+		logContent = append(logContent, common.NewMessage("Size {{size}}", map[string]any{"size": logSize}))
 	}
 	if len(quality) > 0 {
 		logContent = append(logContent, common.NewMessage("Quality {{quality}}", map[string]any{"quality": quality}))

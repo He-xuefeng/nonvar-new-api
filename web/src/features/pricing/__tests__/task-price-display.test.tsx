@@ -44,6 +44,49 @@ import type { PricingModel, BillingUsageSchema } from '../types'
 
 vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
 
+it('shows resolution tiers in model details, group prices, and matched billing breakdowns', () => {
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  const resolutionModel: PricingModel = {
+    ...model,
+    model_name: 'gpt-image-2.6-sunburst',
+    billing_usage_schema: undefined,
+    billing_expr:
+      '(param("resolution") == "4K" ? tier("4K", fixed(0.03)) : param("resolution") == "2K" ? tier("2K", fixed(0.02)) : tier("1K", fixed(0.01))) * image_count',
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <ModelPriceCell model={resolutionModel} />
+      <ModelDetailsContent
+        model={resolutionModel}
+        groupRatio={{ default: 2 }}
+        usableGroup={{ default: { desc: '', ratio: 2 } }}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={1}
+        tokenUnit='M'
+      />
+      <DynamicPricingBreakdown
+        billingExpr={resolutionModel.billing_expr}
+        matchedTierLabel='4K'
+      />
+    </QueryClientProvider>
+  )
+  expect(screen.queryAllByText('Special billing expression')).toHaveLength(0)
+  for (const resolution of ['1K', '2K', '4K']) {
+    expect(screen.getAllByText(resolution).length).toBeGreaterThan(0)
+  }
+  for (const price of ['$0.01', '$0.02', '$0.03', '$0.04', '$0.06']) {
+    expect(screen.getAllByText(price).length).toBeGreaterThan(0)
+  }
+  expect(screen.getAllByText('$0.03/image').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('Matched').length).toBeGreaterThan(0)
+})
+
 it('shows an explicit free request price alongside token prices with distinct units', () => {
   render(
     <DynamicPricingBreakdown

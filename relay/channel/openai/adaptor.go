@@ -518,16 +518,41 @@ func (a *Adaptor) ConvertAudioRequest(c *gin.Context, info *relaycommon.RelayInf
 }
 
 func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInfo, request dto.ImageRequest) (any, error) {
+	spec, err := relaycommon.ResolveImageSpecification(c, &request, info)
+	if err != nil {
+		return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+	}
+	if spec.Mode == "pixels" {
+		request.Size = spec.Size
+	}
+	var jsonRequest any = request
+	if len(spec.Fields) > 0 {
+		encoded, err := common.Marshal(request)
+		if err != nil {
+			return nil, err
+		}
+		var fields map[string]json.RawMessage
+		if err := common.Unmarshal(encoded, &fields); err != nil {
+			return nil, err
+		}
+		for name, value := range spec.Fields {
+			fields[name] = value
+		}
+		jsonRequest = fields
+	}
 	switch info.RelayMode {
 	case relayconstant.RelayModeImagesEdits:
 		if isJSONRequest(c) {
-			return request, nil
+			return jsonRequest, nil
 		}
 
 		var requestBody bytes.Buffer
 		writer := multipart.NewWriter(&requestBody)
 
 		writer.WriteField("model", request.Model)
+		if spec.Mode == "pixels" {
+			writer.WriteField("size", spec.Size)
+		}
 		// 使用已解析的 multipart 表单，避免重复解析
 		mf := c.Request.MultipartForm
 		if mf == nil {
@@ -544,6 +569,9 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		if mf != nil {
 			for key, values := range mf.Value {
 				if key == "model" {
+					continue
+				}
+				if spec.Mode == "pixels" && (key == "size" || key == "aspect_ratio" || key == "resolution") {
 					continue
 				}
 				for _, value := range values {
@@ -645,7 +673,7 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		return &requestBody, nil
 
 	default:
-		return request, nil
+		return jsonRequest, nil
 	}
 }
 

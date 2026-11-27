@@ -70,7 +70,7 @@ export type DynamicPriceEntry = {
   field: string
   label: string
   shortLabel: string
-  /** `schema` labels are raw usage-field names and must not go through `t()`. */
+  /** `schema` labels are metadata, not translation keys. */
   labelKind: DynamicPriceLabelKind
   value: number
   formatted: string
@@ -522,6 +522,23 @@ export function getDynamicPricingSummary(
     usageSchema: model.billing_usage_schema,
   }
   let entries = getDynamicPriceEntries(tier, priceOptions)
+  if (
+    summaryTiers.length > 0 &&
+    summaryTiers.every(
+      (item) =>
+        !isTaskPricingTier(item) && item.requestParameter === 'resolution'
+    )
+  ) {
+    entries = summaryTiers.flatMap((item, index) =>
+      getDynamicPriceEntries(item, priceOptions).map((entry) => ({
+        ...entry,
+        key: `resolution:${index}`,
+        label: item.label,
+        shortLabel: item.label,
+        labelKind: 'schema' as const,
+      }))
+    )
+  }
   let isMixedBilling = false
   if (!isTaskUsage) {
     const tokenTier = summaryTiers.find(

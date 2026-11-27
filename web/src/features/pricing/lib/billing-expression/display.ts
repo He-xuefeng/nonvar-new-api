@@ -35,6 +35,7 @@ export type TokenTierCondition = {
 export type TokenTier = {
   conditionText?: string
   imageCount?: boolean
+  requestParameter?: 'resolution'
   billingUnit?: 'token' | 'request'
   fixedPrice?: number
   label: string
@@ -181,6 +182,71 @@ function tokenTier(
   return { label: node.args[0].value, conditions, prices }
 }
 
+function readImageResolutionTiers(node: ExpressionNode): TokenTier[] | null {
+  const tiers: TokenTier[] = []
+  const excluded: string[] = []
+  const resolutions = new Set<string>()
+  let remaining = node
+  while (remaining.kind === 'conditional') {
+    const condition = remaining.condition
+    if (condition.kind !== 'binary' || condition.operator !== '==') return null
+    let probe = condition.left
+    let value = condition.right
+    if (probe.kind === 'literal') {
+      probe = condition.right
+      value = condition.left
+    }
+    if (
+      probe.kind !== 'call' ||
+      probe.name !== 'param' ||
+      probe.args[0]?.kind !== 'literal' ||
+      probe.args[0].value !== 'resolution' ||
+      value.kind !== 'literal' ||
+      typeof value.value !== 'string' ||
+      !['1K', '2K', '4K'].includes(value.value) ||
+      resolutions.has(value.value)
+    ) {
+      return null
+    }
+    const tier = tokenTier(remaining.yes, [])
+    if (
+      !tier ||
+      tier.billingUnit !== 'request' ||
+      typeof tier.fixedPrice !== 'number' ||
+      tier.fixedPrice < 0
+    ) {
+      return null
+    }
+    const comparison = `param("resolution") == ${JSON.stringify(value.value)}`
+    tiers.push({
+      ...tier,
+      requestParameter: 'resolution',
+      conditionText: [...excluded, `(${comparison})`].join(' && '),
+    })
+    excluded.push(`!(${comparison})`)
+    resolutions.add(value.value)
+    remaining = remaining.no
+  }
+  const fallback = tokenTier(remaining, [])
+  if (
+    tiers.length === 0 ||
+    !fallback ||
+    fallback.billingUnit !== 'request' ||
+    typeof fallback.fixedPrice !== 'number' ||
+    fallback.fixedPrice < 0
+  ) {
+    return null
+  }
+  return [
+    ...tiers,
+    {
+      ...fallback,
+      requestParameter: 'resolution',
+      conditionText: excluded.join(' && '),
+    },
+  ]
+}
+
 /** Legacy token summary contract: ordered linear chain, never a minimum or partial price extraction. */
 export function readTokenTierChain(node: ExpressionNode): TokenTier[] | null {
   if (
@@ -220,7 +286,9 @@ export function readTokenTierChain(node: ExpressionNode): TokenTier[] | null {
     ]) {
       if (factor.kind === 'variable' && factor.name === 'image_count') {
         return (
-          readTokenTierChain(pricing)?.map((tier) => ({
+          (
+            readImageResolutionTiers(pricing) ?? readTokenTierChain(pricing)
+          )?.map((tier) => ({
             ...tier,
             imageCount: true,
           })) ?? null
